@@ -56,11 +56,13 @@ async def connect(sid, environ, auth):
         sid_to_room[sid] = room
         await sio.enter_room(sid, room)
 
+lanpeer = mount_socketio(sio, room_of=lambda sid: sid_to_room.get(sid))
+
 @sio.event
 async def disconnect(sid):
+    # Order matters: lan-peer needs to know the room before it's cleared.
+    await lanpeer.on_disconnect(sid)
     sid_to_room.pop(sid, None)
-
-mount_socketio(sio, room_of=lambda sid: sid_to_room.get(sid))
 
 # Serve the browser JS at the same URL as lan-peer-node so pages don't
 # care which backend they're talking to.

@@ -8,17 +8,39 @@ The host app owns room membership. We only ask ``room_of(sid)`` to tell
 us what room a connection belongs to. If that returns ``None`` or the
 source and destination rooms differ, the signal is dropped — a signal
 can never leak between rooms.
+
+Unlike lan-peer-node, this module does NOT register a ``disconnect``
+handler — python-socketio only allows a single handler per event, and
+the host app typically already has one. ``mount_socketio`` returns
+a ``MountedPeer`` with ``on_disconnect(sid)`` that the host must call
+from its own disconnect handler.
 """
 
-from typing import Callable, Dict, Optional, Set
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable, Dict, Optional, Set
 
 import socketio
+
+
+@dataclass
+class MountedPeer:
+    """Return value of ``mount_socketio``.
+
+    - ``boards_by_room``: internal map, for tests / introspection. Do
+      not mutate.
+    - ``on_disconnect``: await this from the host's disconnect handler
+      so lan-peer can unregister board sockets and emit ``boardGone``
+      to their rooms.
+    """
+
+    boards_by_room: Dict[str, Set[str]]
+    on_disconnect: Callable[[str], Awaitable[None]]
 
 
 def mount_socketio(
     sio: socketio.AsyncServer,
     room_of: Callable[[str], Optional[str]],
-) -> Dict[str, Set[str]]:
+) -> MountedPeer:
     """Attach lan-peer signaling handlers to an AsyncServer.
 
     Args:
@@ -28,8 +50,9 @@ def mount_socketio(
             it cheap.
 
     Returns:
-        The internal ``boards_by_room`` map, for tests / introspection.
-        Do not mutate.
+        A ``MountedPeer``. The host app must call
+        ``mounted.on_disconnect(sid)`` from its own ``@sio.event
+        disconnect`` handler.
     """
     boards_by_room: Dict[str, Set[str]] = {}
 
@@ -100,10 +123,7 @@ def mount_socketio(
             to=target,
         )
 
-    # When a socket disconnects, drop its board registration (if any)
-    # and tell the room.
-    @sio.on("disconnect")
-    async def on_disconnect(sid):
-        await _unregister_board(sid)
-
-    return boards_by_room
+    return MountedPeer(
+        boards_by_room=boards_by_room,
+        on_disconnect=_unregister_board,
+    )
