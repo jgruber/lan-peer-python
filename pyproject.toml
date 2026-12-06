@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lan-peer-python"
+version = "0.1.0"
+description = "Python sibling of lan-peer-node. python-socketio signaling for LAN-local WebRTC data channels, with per-player fallback to the Socket.IO server."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+authors = [{ name = "jgruber" }]
+keywords = ["webrtc", "socket.io", "signaling", "games", "fairness"]
+
+dependencies = [
+  "python-socketio>=5.11",
+]
+
+[project.optional-dependencies]
+asgi = ["python-socketio[asgi]>=5.11"]
+
+[tool.setuptools.packages.find]
+include = ["lan_peer_python*"]
+
+# The browser/ directory is part of the distribution — it's the client
+# code that any Python game serves at /lan-peer/.
+[tool.setuptools.package-data]
+"lan_peer_python" = ["../browser/*.js"]
