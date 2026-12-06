@@ -77,10 +77,11 @@ asgi = socketio.ASGIApp(sio, other_asgi_app=app)
 
 
 def main() -> None:
+    import os
     uvicorn.run(
         "test_client.server:asgi",
-        host="127.0.0.1",
-        port=4101,
+        host=os.environ.get("HOST", "127.0.0.1"),
+        port=int(os.environ.get("PORT", "4101")),
         log_level="info",
     )
 
