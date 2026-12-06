@@ -9,4 +9,4 @@ files.
 from .server import mount_socketio
 
 __all__ = ["mount_socketio"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"
