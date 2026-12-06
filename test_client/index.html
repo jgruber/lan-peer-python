@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>lan-peer test</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  :root { color-scheme: dark light; }
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; padding: 20px; max-width: 720px; }
+  h1 { margin: 0 0 12px; font-size: 20px; }
+  fieldset { border: 1px solid #888; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px; }
+  legend { padding: 0 6px; font-weight: 600; }
+  label { display: inline-block; margin-right: 12px; }
+  input, select, button { font: inherit; padding: 4px 8px; }
+  #buzz { font-size: 24px; padding: 18px 28px; border-radius: 12px;
+          border: 0; background: #e63946; color: white; cursor: pointer;
+          margin: 8px 0; }
+  #buzz:disabled { opacity: 0.4; cursor: not-allowed; }
+  #buzz.buzzed { background: #2a9d8f; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 10px;
+          font-size: 12px; font-weight: 600; margin-left: 6px; }
+  .pill.rtc { background: #2a9d8f; color: white; }
+  .pill.ws  { background: #e9c46a; color: #333; }
+  .pill.none { background: #999; color: white; }
+  pre#log { background: #111; color: #cfc; padding: 10px; border-radius: 6px;
+            max-height: 320px; overflow-y: auto; font-size: 12px; line-height: 1.3; }
+  #log .rx { color: #9ff; }
+  #log .tx { color: #fc9; }
+  #log .ev { color: #fc9; }
+  #log .err { color: #f99; }
+</style>
+</head>
+<body>
+
+<h1>lan-peer test <span id="role_pill" class="pill none">no role</span></h1>
+
+<fieldset>
+  <legend>Session</legend>
+  <label>Room <input id="room" value="TEST" size="10" /></label>
+  <label>Role
+    <select id="role">
+      <option value="board">board (display)</option>
+      <option value="player">player (phone)</option>
+    </select>
+  </label>
+  <button id="connect">Connect</button>
+  <button id="disconnect" disabled>Disconnect</button>
+</fieldset>
+
+<fieldset>
+  <legend>Status</legend>
+  <div>My sid: <code id="my_sid">—</code></div>
+  <div>Transport: <span id="transport" class="pill none">—</span></div>
+  <div>Peer(s): <code id="peers">—</code></div>
+  <div><button id="buzz" disabled>BUZZ</button></div>
+  <div id="board_ctrl" style="display:none"><em>Open a player tab in the same room to pair up.</em></div>
+</fieldset>
+
+<fieldset>
+  <legend>Log</legend>
+  <pre id="log"></pre>
+</fieldset>
+
+<script src="/socket.io.min.js"></script>
+<script src="/lan-peer/lan-peer-board.js"></script>
+<script src="/lan-peer/lan-peer-player.js"></script>
+<script>
+(function(){
+  const $ = (id) => document.getElementById(id);
+  const log = $('log');
+  function logLine(cls, txt){
+    const t = new Date().toISOString().slice(11,23);
+    const line = document.createElement('div');
+    line.className = cls;
+    line.textContent = `[${t}] ${txt}`;
+    log.appendChild(line);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  // Parse role from URL fragment: #role=board or #role=player
+  const frag = new URLSearchParams(location.hash.slice(1));
+  if (frag.get('role')) $('role').value = frag.get('role');
+  if (frag.get('room')) $('room').value = frag.get('room');
+
+  let sock = null;
+  let peer = null;
+  let role = null;
+
+  function setTransport(t){
+    const el = $('transport');
+    el.className = 'pill ' + t;
+    el.textContent = t;
+  }
+
+  function connect(){
+    const room = $('room').value || 'TEST';
+    role = $('role').value;
+    $('role_pill').className = 'pill ' + (role === 'board' ? 'rtc' : 'ws');
+    $('role_pill').textContent = role;
+    $('connect').disabled = true;
+    $('disconnect').disabled = false;
+    $('role').disabled = true;
+    $('room').disabled = true;
+
+    sock = io({ auth: { room, role } });
+
+    sock.on('connect', () => {
+      $('my_sid').textContent = sock.id;
+      logLine('ev', `socket connected (sid=${sock.id})`);
+      if (role === 'board') startBoard();
+      else startPlayer();
+    });
+    sock.on('disconnect', () => {
+      logLine('ev', 'socket disconnected');
+      setTransport('none');
+    });
+  }
+
+  function startBoard(){
+    $('board_ctrl').style.display = 'block';
+    setTransport('rtc');
+    peer = LanPeer.board(sock);
+    peer.on('registered', () => logLine('ev', 'board registered with server'));
+    peer.on('registerFailed', (err) => logLine('err', 'board register FAILED: ' + err));
+    peer.on('peerState', (fromId, st) => {
+      logLine('ev', `peer ${fromId} state=${st}`);
+      $('peers').textContent = peer.peerIds().length + ' (' + peer.peerIds().join(', ') + ')';
+    });
+    peer.on('message', (fromId, obj, meta) => {
+      logLine('rx', `from ${fromId}: ${JSON.stringify(obj)}  (transport=${meta.transport}, wall=${meta.wallAt})`);
+    });
+  }
+
+  function startPlayer(){
+    $('buzz').disabled = false;
+    peer = LanPeer.player(sock, {
+      mode: 'prefer',
+      fallbackEmit: (msg) => {
+        sock.emit('peer:testFallback', msg);
+        logLine('tx', 'fallback emit: ' + JSON.stringify(msg));
+      },
+      onTransportChange: (t) => {
+        setTransport(t);
+        logLine('ev', 'transport → ' + t);
+      },
+    });
+    setTransport(peer.transport);
+    peer.on('transportChange', (t) => {
+      setTransport(t);
+      logLine('ev', 'transport → ' + t);
+    });
+  }
+
+  $('connect').addEventListener('click', connect);
+  $('disconnect').addEventListener('click', () => {
+    try { peer && peer.close && peer.close(); } catch (_) {}
+    try { sock && sock.disconnect(); } catch (_) {}
+    sock = null; peer = null;
+    $('connect').disabled = false;
+    $('disconnect').disabled = true;
+    $('role').disabled = false;
+    $('room').disabled = false;
+    $('buzz').disabled = true;
+    $('my_sid').textContent = '—';
+    $('peers').textContent = '—';
+    setTransport('none');
+    logLine('ev', 'local disconnect');
+  });
+
+  $('buzz').addEventListener('click', () => {
+    if (!peer) return;
+    const msg = { type: 'buzz', t: Date.now() };
+    const used = peer.send(msg);
+    logLine('tx', `peer.send → ${used}: ${JSON.stringify(msg)}`);
+  });
+})();
+</script>
+</body>
+</html>
